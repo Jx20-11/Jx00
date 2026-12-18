@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101820"><title>时地相机 · Time & Location Camera</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1118;--panel:#141e29;--line:#263545;--muted:#91a2b4;--blue:#3d8bfd;--white:#f5f8fc}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--white);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif}
+.app{max-width:520px;margin:auto;min-height:100svh;padding:env(safe-area-inset-top) 14px calc(18px + env(safe-area-inset-bottom))}
+header{height:58px;display:flex;align-items:center;justify-content:space-between}header strong{font-size:18px;letter-spacing:.4px}header small{color:var(--muted);font-size:11px}
+.preview{position:relative;overflow:hidden;border-radius:22px;background:#182431;aspect-ratio:3/4;display:grid;place-items:center;border:1px solid var(--line)}
+video{width:100%;height:100%;object-fit:cover;position:absolute;inset:0;transform:scaleX(-1)}video.back{transform:none}
+.placeholder{z-index:1;text-align:center;padding:25px;color:#b5c4d3}.placeholder button{margin-top:12px}
+.watermark{position:absolute;z-index:2;left:14px;right:14px;bottom:14px;padding:13px 15px;border-radius:13px;background:rgba(5,12,19,.68);backdrop-filter:blur(8px);pointer-events:none;text-shadow:0 1px 3px #000}
+.wm-date{font-size:23px;font-weight:800;letter-spacing:.4px}.wm-time{font-size:22px;font-weight:750}.wm-place{font-size:13px;margin-top:6px}.wm-coord{font-size:10px;color:#d2dce7;margin-top:4px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;margin-top:13px}
+.section-title{font-size:13px;color:#b7c5d3;margin-bottom:10px;font-weight:650}
+.flash-options{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.flash{border:1px solid var(--line);border-radius:13px;background:#101923;color:#dce7f1;padding:12px 6px;min-height:70px;font-size:13px}
+.flash span{display:block;font-size:20px;margin-bottom:5px}.flash.active{border-color:var(--blue);background:#183052;color:#fff;box-shadow:inset 0 0 0 1px var(--blue)}
+.actions{display:flex;gap:9px;margin-top:13px}.btn{border:0;border-radius:13px;padding:13px 15px;background:#253445;color:#fff;font-weight:650;font-size:14px}.btn.primary{background:var(--blue);flex:1}.btn:disabled{opacity:.4}
+.meta{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px}.status{color:#9cc5ff}
+input{width:100%;background:#0e1721;border:1px solid var(--line);color:white;border-radius:10px;padding:11px;font-size:13px;margin-top:7px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.gallery{display:none;width:100%;border-radius:14px;margin-top:12px}
+.note{font-size:11px;color:var(--muted);line-height:1.6;margin:12px 3px}
+@media(min-width:600px){.app{padding-top:18px}.preview{max-height:680px}}
+</style></head>
+<body><main class="app">
+<header><div><strong>时地相机</strong><br><small>TIME & LOCATION CAMERA</small></div><small id="clock">--:--:--</small></header>
+<section class="preview">
+<video id="video" autoplay playsinline muted></video>
+<div class="placeholder" id="placeholder">📷<br>点击下方「启动相机」开始使用</div>
+<div class="watermark" id="watermark">
+ <div class="wm-date" id="wmDate">2026.12.18</div><div class="wm-time" id="wmTime">18:11:36</div>
+ <div class="wm-place" id="wmPlace">📍 正在获取位置…</div><div class="wm-coord" id="wmCoord">GPS --</div>
+</div></section>
+<section class="panel">
+ <div class="section-title">闪光灯模式</div>
+ <div class="flash-options">
+  <button class="flash active" data-mode="off"><span>◉</span>关闭</button>
+  <button class="flash" data-mode="once"><span>⚡</span>打开</button>
+  <button class="flash" data-mode="torch"><span>☀</span>长亮</button>
+ </div>
+ <div class="meta" style="margin-top:10px"><span>闪光灯状态</span><span id="flashStatus" class="status">关闭</span></div>
+</section>
+<section class="panel">
+ <div class="section-title">拍摄信息</div>
+ <div class="meta"><span>定位状态</span><span id="locStatus">等待授权</span></div>
+ <input id="placeInput" placeholder="地点名称（可自动获取，也可手动修改）">
+ <div class="row"><button class="btn" id="locateBtn">重新定位</button><button class="btn" id="switchBtn">切换摄像头</button></div>
+</section>
+<div class="actions"><button class="btn" id="startBtn">启动相机</button><button class="btn primary" id="shotBtn" disabled>拍照</button></div>
+<div class="actions"><button class="btn" id="stopBtn" disabled>关闭相机</button><button class="btn" id="saveBtn" disabled>保存照片</button></div>
+<img class="gallery" id="result" alt="拍摄结果预览">
+<p class="note">提示：请使用 HTTPS 网站或 localhost，并允许浏览器访问相机和定位。浏览器能否控制真实闪光灯取决于手机、系统和浏览器；iPhone Safari 通常不开放网页闪光灯控制，届时仍可拍照和添加时间地点水印。</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const video=$('video'); let stream=null, track=null, facing='environment', flashMode='off', coords=null, photoBlob=null, photoUrl=null, torchSupported=false;
+const pad=n=>String(n).padStart(2,'0');
+function updateClock(){const d=new Date();$('clock').textContent=`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;$('wmDate').textContent=`${d.getFullYear()}.${pad(d.getMonth()+1)}.${pad(d.getDate())}`;$('wmTime').textContent=`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;}
+setInterval(updateClock,250);updateClock();
+function setFlashUI(mode){flashMode=mode;document.querySelectorAll('.flash').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));$('flashStatus').textContent=mode==='off'?'关闭':mode==='once'?'拍照瞬间闪光':'持续补光';}
+async function setTorch(on){if(!track||!torchSupported)return false;try{await track.applyConstraints({advanced:[{torch:on}]});return true}catch(e){return false}}
+async function applyFlashMode(mode){setFlashUI(mode);if(mode==='torch'){const ok=await setTorch(true);if(!ok){$('flashStatus').textContent='设备/浏览器不支持长亮';setFlashUI('off');alert('当前设备或浏览器不支持网页长亮闪光灯。');}}else{await setTorch(false)}}
+document.querySelectorAll('.flash').forEach(b=>b.addEventListener('click',()=>applyFlashMode(b.dataset.mode)));
+async function startCamera(){
+ try{if(stream)stopCamera();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1920},height:{ideal:1080}},audio:false});video.srcObject=stream;track=stream.getVideoTracks()[0];video.classList.toggle('back',facing==='environment');$('placeholder').style.display='none';$('shotBtn').disabled=false;$('stopBtn').disabled=false;$('startBtn').disabled=true;
+ const caps=track.getCapabilities?track.getCapabilities():{};torchSupported=!!caps.torch;if(flashMode==='torch'&&torchSupported)await setTorch(true);else if(flashMode==='torch'&&!torchSupported){setFlashUI('off');$('flashStatus').textContent='设备不支持';}
+ }catch(e){alert('无法启动相机：'+(e.message||e)+'。请检查权限，并使用 HTTPS 页面。');}
+}
+function stopCamera(){if(track&&torchSupported)setTorch(false);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;track=null;torchSupported=false;video.srcObject=null;$('placeholder').style.display='block';$('shotBtn').disabled=true;$('stopBtn').disabled=true;$('startBtn').disabled=false;if(flashMode==='torch')setFlashUI('off');}
+$('startBtn').onclick=startCamera;$('stopBtn').onclick=stopCamera;
+$('switchBtn').onclick=async()=>{facing=facing==='environment'?'user':'environment';if(stream)await startCamera()};
+function locate(){if(!navigator.geolocation){$('locStatus').textContent='不支持定位';return} $('locStatus').textContent='正在定位…';navigator.geolocation.getCurrentPosition(async p=>{coords={lat:p.coords.latitude,lon:p.coords.longitude,accuracy:p.coords.accuracy};$('wmCoord').textContent=`GPS ${coords.lat.toFixed(6)}, ${coords.lon.toFixed(6)} · ±${Math.round(coords.accuracy)}m`;$('locStatus').textContent='定位成功';if(!$('placeInput').value){$('wmPlace').textContent='📍 '+`纬度 ${coords.lat.toFixed(5)} · 经度 ${coords.lon.toFixed(5)}`;}try{const u=`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${coords.lat}&lon=${coords.lon}&zoom=16`;const r=await fetch(u,{headers:{'Accept-Language':'zh-CN'}});const j=await r.json();const a=j.address||{};const place=[a.province||a.state,a.city||a.town||a.county,a.suburb||a.road].filter(Boolean).join('');if(place&&!$('placeInput').value){$('placeInput').value=place;$('wmPlace').textContent='📍 '+place;}}catch(e){}},e=>{$('locStatus').textContent='定位失败：请检查权限';},{enableHighAccuracy:true,timeout:12000,maximumAge:10000})}
+$('locateBtn').onclick=locate;$('placeInput').addEventListener('input',()=>{$('wmPlace').textContent='📍 '+($('placeInput').value||'地点未填写')});locate();
+async function capture(){
+ if(!stream)return;
+ let tempFlash=false;
+ if(flashMode==='once'&&torchSupported){tempFlash=await setTorch(true);await new Promise(r=>setTimeout(r,180));}
+ const w=video.videoWidth,h=video.videoHeight;if(!w||!h){alert('相机画面尚未准备好，请稍候。');if(tempFlash)await setTorch(false);return}
+ const c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d');if(facing==='user'){ctx.translate(w,0);ctx.scale(-1,1)}ctx.drawImage(video,0,0,w,h);
+ if(tempFlash)await setTorch(false);
+ const d=new Date();const date=`${d.getFullYear()}.${pad(d.getMonth()+1)}.${pad(d.getDate())}`,time=`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;const place=$('placeInput').value|| (coords?`${coords.lat.toFixed(5)}, ${coords.lon.toFixed(5)}`:'地点未获取');const scale=w/390;const x=18*scale;const boxH=104*scale;const y=h-boxH-18*scale;
+ ctx.fillStyle='rgba(4,12,20,.70)';ctx.beginPath();ctx.roundRect(x,y,w-2*x,boxH,12*scale);ctx.fill();
+ ctx.fillStyle='#fff';ctx.font=`800 ${25*scale}px -apple-system, sans-serif`;ctx.fillText(date,x+14*scale,y+32*scale);
+ ctx.font=`750 ${24*scale}px -apple-system, sans-serif`;ctx.fillText(time,x+14*scale,y+60*scale);
+ ctx.font=`${14*scale}px -apple-system, sans-serif`;ctx.fillText('📍 '+place,x+14*scale,y+83*scale,maxWidth=w-50*scale);
+ ctx.font=`${10*scale}px sans-serif`;ctx.fillStyle='#d5e0eb';if(coords)ctx.fillText(`GPS ${coords.lat.toFixed(6)}, ${coords.lon.toFixed(6)}`,x+14*scale,y+97*scale);
+ c.toBlob(blob=>{photoBlob=blob;if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=URL.createObjectURL(blob);$('result').src=photoUrl;$('result').style.display='block';$('saveBtn').disabled=false;},'image/jpeg',.94);
+}
+$('shotBtn').onclick=capture;
+$('saveBtn').onclick=()=>{if(!photoBlob)return;const a=document.createElement('a');a.href=photoUrl;a.download=`时地相机_${Date.now()}.jpg`;a.click()};
+</script></body></html>
